@@ -18,6 +18,7 @@ SLASH_COMMAND_DESCRIPTIONS = {
     "/version": "显示版本信息",
     "/clear": "清屏",
     "/model": "切换模型（/model <deepseek|qwen|mimo|ollama>）",
+    "/usage": "查看当前会话用量",
     "/time": "查询当前时间",
     "/date": "查询当前日期",
     "/weather": "查询天气和穿衣建议",
@@ -129,6 +130,7 @@ def _handle_help() -> Tuple[bool, str]:
   /version         - 显示版本信息
   /clear           - 清屏
   /model [名称]     - 切换模型，未配置的模型会引导补全配置
+  /usage           - 显示当前会话累计用量
 
 转换型命令（转换为用户输入传给 AI）:
   /time            - 查询当前时间并获取相关信息

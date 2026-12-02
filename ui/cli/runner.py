@@ -23,6 +23,7 @@ from tools.register import get_tool_status_labels
 from .input_handler import InputHandler
 from .model_command import describe_model, handle_model_command, is_model_command
 from .output_formatter import create_formatter
+from .usage import SessionUsage
 
 
 async def run_cli(
@@ -62,7 +63,13 @@ async def run_cli(
             session_id=session_id,
             requested_project_path=requested_project_path,
         ) as session:
+            usage = SessionUsage(
+                settings.az_home / "sessions" / session_id / "usage.json",
+                session_id,
+                has_history=bool(session.all_messages),
+            )
             _print_startup_panel(session, resumed)
+            print(usage.display())
 
             # Some terminals render every Rich Live refresh on a new line, so keep
             # the existing stable final-Markdown behavior by default.
@@ -78,6 +85,9 @@ async def run_cli(
                 while True:
                     try:
                         user_input = await input_handler.read_input()
+                        if user_input.strip().lower() == "/usage":
+                            print(usage.display())
+                            continue
                         recovery_action = {
                             "/continue": "continue",
                             "/summarize": "summarize",
@@ -132,21 +142,28 @@ async def run_cli(
                             # input remains in prompt history, while the next turn uses
                             # the last successfully persisted model-message history.
                             session.deps.shell_approvals.reject_all()
+                            usage.mark_incomplete()
                             formatter.reset()
                             print("\n本轮回答已取消。\n")
                             input_handler.save_history()
                             continue
+                        except Exception:
+                            usage.mark_incomplete()
+                            raise
                         finally:
                             active_turn = None
 
                         formatter.render_final()
                         formatter.reset()
                         if stream_result.usage_limit_reached is not None:
+                            usage.mark_incomplete()
                             print("\n本轮达到分析预算。输入 /continue 继续分析，或 /summarize 生成阶段结论。\n")
                             input_handler.save_history()
                             continue
                         if stream_result.run_result is None:
                             raise RuntimeError("Agent 流式运行未返回最终结果")
+                        usage.record(stream_result.run_result, session.active_model.model_name)
+                        print(usage.display())
                         input_handler.save_history()
                         print()
                     except (KeyboardInterrupt, EOFError):

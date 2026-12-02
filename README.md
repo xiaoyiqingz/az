@@ -87,6 +87,15 @@ effect immediately; otherwise only its missing settings are asked for first.
 The conversation history is kept, and the choice is saved as
 `AZ_MODEL_PROVIDER` for the next startup.
 
+The CLI displays the session's cumulative input tokens, output tokens and
+estimated cost after each completed turn. Use `/usage` to show them again.
+The totals and per-turn records are saved in `sessions/<session_id>/usage.json`
+and restored with the session. Cached input tokens are recorded separately;
+input totals include them. Cost is in USD, and requests without a matching price
+are reported as unknown. Existing history predating the usage file, interrupted
+or failed turns, and Web turns are not included in the CLI totals. Provider
+usage may itself be incomplete; estimates are not a billing statement.
+
 Telemetry is disabled unless `OBS_BACKEND` is explicitly set to `logfire` or
 `langfuse`. The Langfuse backend additionally requires `LANGFUSE_PUBLIC_KEY`
 and `LANGFUSE_SECRET_KEY`.
