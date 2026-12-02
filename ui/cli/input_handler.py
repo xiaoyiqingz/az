@@ -27,6 +27,16 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from commands.builtin_commands import get_slash_command_descriptions
 
 
+class LazyFileHistory(FileHistory):
+    """Create the session directory only when an input is actually stored."""
+
+    def store_string(self, string: str) -> None:
+        if not string.strip():
+            return
+        Path(self.filename).parent.mkdir(parents=True, exist_ok=True)
+        super().store_string(string)
+
+
 PROMPT_HTML = HTML("<ansibrightcyan>&gt;</ansibrightcyan> ")
 
 
@@ -154,13 +164,11 @@ class InputHandler:
         # 为每个 session 使用独立目录，方便恢复与区分。
         data_dir = self.az_home / "sessions"
         self.session_dir = data_dir / self.session_id
-        # 确保目录存在
-        self.session_dir.mkdir(parents=True, exist_ok=True)
         self.history_file = self.session_dir / "az_history"
 
         if self.history_file is not None:
             self.prompt_session = PromptSession(
-                history=FileHistory(str(self.history_file)),
+                history=LazyFileHistory(str(self.history_file)),
                 auto_suggest=AutoSuggestFromHistory(),
                 completer=SlashCommandCompleter(),
                 complete_while_typing=True,

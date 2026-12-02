@@ -35,6 +35,17 @@ class TestSessionRuntime(unittest.TestCase):
         self.assertEqual(saved_meta.project_path, str(self.cwd / "repo-a"))
         self.assertFalse(saved_meta.resumed)
 
+    def test_new_session_can_defer_persistence_until_first_input(self):
+        runtime = initialize_session_runtime(
+            self.az_home, session_id="session-1", cwd=self.cwd, defer_new_session=True
+        )
+        directory = self.az_home / "sessions" / "session-1"
+        self.assertFalse(directory.exists())
+        runtime.persist_pending_meta()
+        self.assertEqual(runtime.session_store.load_meta().project_path, str(self.cwd))
+        runtime.persist_pending_meta()
+        self.assertTrue(directory.exists())
+
     def test_initialize_session_runtime_marks_existing_history_as_resumed(self):
         store = SessionStore(self.az_home, session_id="session-1")
         store.save_message_history(

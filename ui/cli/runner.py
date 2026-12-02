@@ -62,6 +62,7 @@ async def run_cli(
             settings=settings,
             session_id=session_id,
             requested_project_path=requested_project_path,
+            defer_new_session=True,
         ) as session:
             usage = SessionUsage(
                 settings.az_home / "sessions" / session_id / "usage.json",
@@ -85,6 +86,9 @@ async def run_cli(
                 while True:
                     try:
                         user_input = await input_handler.read_input()
+                        if not user_input.strip():
+                            continue
+                        session.runtime.persist_pending_meta()
                         if user_input.strip().lower() == "/usage":
                             print(usage.display())
                             continue

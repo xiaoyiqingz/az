@@ -18,6 +18,11 @@ class SessionRuntime:
     conversation_id: str
     project_path: Path
     ignored_cli_project_path: bool
+    pending_meta: SessionMeta | None = None
+
+    def persist_pending_meta(self) -> None:
+        if self.pending_meta is not None and not self.session_store.meta_path.exists():
+            self.session_store.save_meta(self.pending_meta)
 
 
 def initialize_session_runtime(
@@ -25,6 +30,7 @@ def initialize_session_runtime(
     session_id: str,
     requested_project_path: str | None = None,
     cwd: Path | None = None,
+    defer_new_session: bool = False,
 ) -> SessionRuntime:
     session_store = SessionStore(az_home, session_id=session_id)
     all_messages = session_store.load_message_history()
@@ -37,17 +43,19 @@ def initialize_session_runtime(
     )
     now = utc_now()
 
+    pending_meta = None
     if session_meta is None:
-        session_store.save_meta(
-            SessionMeta(
-                session_id=session_id,
-                conversation_id=conversation_id,
-                project_path=str(project_path),
-                created_at=now,
-                updated_at=now,
-                resumed=bool(all_messages),
-            )
+        pending_meta = SessionMeta(
+            session_id=session_id,
+            conversation_id=conversation_id,
+            project_path=str(project_path),
+            created_at=now,
+            updated_at=now,
+            resumed=bool(all_messages),
         )
+        if not defer_new_session or all_messages:
+            session_store.save_meta(pending_meta)
+            pending_meta = None
     else:
         session_store.save_meta(
             session_meta.model_copy(
@@ -66,4 +74,5 @@ def initialize_session_runtime(
         conversation_id=conversation_id,
         project_path=project_path,
         ignored_cli_project_path=ignored_cli_project_path,
+        pending_meta=pending_meta,
     )

@@ -34,6 +34,7 @@ class TestCliRunner(unittest.IsolatedAsyncioTestCase):
             project_path=Path("/workspace"),
             ignored_requested_project_path=False,
             all_messages=[],
+            runtime=SimpleNamespace(persist_pending_meta=MagicMock()),
             deps=SimpleNamespace(
                 shell_approvals=ShellApprovalManager("session-1"),
                 settings=load_settings({}),

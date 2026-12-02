@@ -127,6 +127,8 @@ class AgentSession:
 
     def save_history(self) -> None:
         """Persist the latest successfully completed history."""
+        if not self.all_messages and not self.runtime.session_store.meta_path.exists():
+            return
         self.runtime.session_store.save_message_history(self.all_messages)
 
     @property
@@ -145,6 +147,7 @@ async def open_agent_session(
     settings: Settings,
     session_id: str,
     requested_project_path: str | None = None,
+    defer_new_session: bool = False,
 ) -> AsyncIterator[AgentSession]:
     """Open a session without assuming how its events will be presented."""
     configure_observability(settings)
@@ -152,6 +155,7 @@ async def open_agent_session(
         az_home=settings.az_home,
         session_id=session_id,
         requested_project_path=requested_project_path,
+        defer_new_session=defer_new_session,
     )
     all_messages, migrated = _strip_legacy_system_prompts(runtime.all_messages)
     if migrated:
