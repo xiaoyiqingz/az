@@ -24,6 +24,7 @@ from .input_handler import InputHandler
 from .model_command import describe_model, handle_model_command, is_model_command
 from .output_formatter import create_formatter
 from .usage import SessionUsage
+from .voice import DeepSeekVoice, record_audio
 
 
 async def run_cli(
@@ -75,6 +76,7 @@ async def run_cli(
             # Some terminals render every Rich Live refresh on a new line, so keep
             # the existing stable final-Markdown behavior by default.
             formatter = create_formatter(use_live=False)
+            voice: DeepSeekVoice | None = None
 
             if session.all_messages:
                 formatter.print_status("正在恢复历史对话...")
@@ -85,14 +87,39 @@ async def run_cli(
             try:
                 while True:
                     try:
-                        user_input = await input_handler.read_input()
+                        user_input = await (
+                            input_handler.read_voice_input()
+                            if voice is not None
+                            else input_handler.read_input()
+                        )
+                        spoken_input = False
+                        if voice is not None and not user_input.strip():
+                            formatter.print_status("🎙️ 正在录音，请说话（最长 120 秒）")
+                            audio = await record_audio(input_handler.wait_for_recording_stop)
+                            if audio is None:
+                                formatter.print_status("已取消录音。")
+                                continue
+                            try:
+                                with Console().status("[bold cyan]正在识别语音…[/bold cyan]", spinner="dots"):
+                                    user_input = await voice.transcribe(audio)
+                                spoken_input = True
+                            finally:
+                                del audio
+                        if not spoken_input and user_input.strip().lower() == "/voice":
+                            voice = DeepSeekVoice(session.deps.settings.models.deepseek.api_key)
+                            formatter.print_status("🎙️ 已进入语音模式 · 松开回车后稍等开始录音 · 输入 /text 返回文字模式")
+                            continue
+                        if not spoken_input and user_input.strip().lower() == "/text":
+                            voice = None
+                            formatter.print_status("⌨️ 已返回文字模式")
+                            continue
                         if not user_input.strip():
                             continue
                         session.runtime.persist_pending_meta()
-                        if user_input.strip().lower() == "/usage":
+                        if not spoken_input and user_input.strip().lower() == "/usage":
                             print(usage.display())
                             continue
-                        recovery_action = {
+                        recovery_action = None if spoken_input else {
                             "/continue": "continue",
                             "/summarize": "summarize",
                         }.get(user_input.strip().lower())
@@ -102,13 +129,15 @@ async def run_cli(
                                 print("当前没有可恢复的受限任务。")
                                 continue
                             user_input = build_usage_limit_prompt(recovery, recovery_action)
-                        if is_model_command(user_input):
+                        if not spoken_input and is_model_command(user_input):
                             print(await handle_model_command(session, user_input))
                             input_handler.save_history()
                             continue
-                        is_builtin, result, command_type = process_builtin_command(
-                            user_input, session_id=session_id
-                        )
+                        is_builtin, result, command_type = (False, None, None)
+                        if not spoken_input:
+                            is_builtin, result, command_type = process_builtin_command(
+                                user_input, session_id=session_id
+                            )
                         if is_builtin:
                             if command_type == CommandType.DIRECT:
                                 if result is not None:
@@ -169,6 +198,17 @@ async def run_cli(
                         usage.record(stream_result.run_result, session.active_model.model_name)
                         print(usage.display())
                         input_handler.save_history()
+                        if voice is not None:
+                            final_text = stream_result.run_result.output
+                            if isinstance(final_text, str) and final_text.strip():
+                                formatter.print_status("🔊 正在生成并播放语音…")
+                                try:
+                                    if not await _speak_until_cancelled(
+                                        voice, final_text, input_handler
+                                    ):
+                                        print("已停止语音播放。")
+                                except Exception as exc:
+                                    print(f"语音播放失败，文字回答已保留：{exc}")
                         print()
                     except (KeyboardInterrupt, EOFError):
                         raise
@@ -192,6 +232,7 @@ def _print_startup_panel(session: AgentSession, resumed: bool) -> None:
         f"当前 session: {session.session_id}",
         f"当前项目目录: {session.project_path}",
         f"当前模型: {describe_model(session)}（/model 切换）",
+        "输入 /voice 切换语音模式，/text 切回文字模式",
     ]
     if resumed:
         lines.append("已根据 --resume 加载该 session 的历史。")
@@ -205,6 +246,26 @@ def _print_startup_panel(session: AgentSession, resumed: bool) -> None:
             padding=(0, 1),
         )
     )
+
+
+async def _speak_until_cancelled(
+    voice: DeepSeekVoice, text: str, input_handler: InputHandler
+) -> bool:
+    """Allow cancellation throughout synthesis and playback."""
+    speech = asyncio.create_task(voice.speak(text))
+    cancel_key = asyncio.create_task(input_handler.wait_for_voice_cancel())
+    try:
+        done, _ = await asyncio.wait((speech, cancel_key), return_when=asyncio.FIRST_COMPLETED)
+        if speech in done:
+            await speech
+            return True
+        await cancel_key
+        return False
+    finally:
+        for task in (speech, cancel_key):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(speech, cancel_key, return_exceptions=True)
 
 
 async def _confirm_shell_command(

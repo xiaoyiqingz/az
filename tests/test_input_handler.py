@@ -1,9 +1,13 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from prompt_toolkit.document import Document
+from prompt_toolkit import PromptSession
+from prompt_toolkit.input.defaults import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 from ui.cli.input_handler import InputHandler, LazyFileHistory, SlashCommandCompleter
 
@@ -49,6 +53,31 @@ class TestInputHandler(unittest.TestCase):
         )
 
         self.assertEqual(completions, [])
+
+
+class TestVoiceInput(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_enter_waits_until_input_is_idle(self):
+        with create_pipe_input() as pipe, patch("ui.cli.input_handler.VOICE_ENTER_IDLE_SECONDS", 0.15):
+            handler = InputHandler(Path("/tmp"), "test")
+            handler.prompt_session = PromptSession(input=pipe, output=DummyOutput())
+            task = asyncio.create_task(handler.read_voice_input())
+            await asyncio.sleep(0.03)
+            pipe.send_text("\r")
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done())
+            pipe.send_text("\r")
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done())
+            self.assertEqual(await asyncio.wait_for(task, 1), "")
+
+    async def test_voice_command_is_submitted_without_delay(self):
+        with create_pipe_input() as pipe, patch("ui.cli.input_handler.VOICE_ENTER_IDLE_SECONDS", 1):
+            handler = InputHandler(Path("/tmp"), "test")
+            handler.prompt_session = PromptSession(input=pipe, output=DummyOutput())
+            task = asyncio.create_task(handler.read_voice_input())
+            await asyncio.sleep(0.03)
+            pipe.send_text("/text\r")
+            self.assertEqual(await asyncio.wait_for(task, 0.5), "/text")
 
 
 if __name__ == "__main__":

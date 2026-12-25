@@ -24,8 +24,91 @@ class _InputHandler:
     async def read_input(self):
         return next(self.inputs)
 
+    async def read_voice_input(self):
+        return next(self.inputs)
+
+    async def wait_for_recording_stop(self):
+        return True
+
+    async def wait_for_voice_cancel(self):
+        await asyncio.Event().wait()
+
 
 class TestCliRunner(unittest.IsolatedAsyncioTestCase):
+    async def test_voice_playback_can_be_cancelled(self):
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        class Voice:
+            async def speak(self, _text):
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+
+        class Input:
+            async def wait_for_voice_cancel(self):
+                await started.wait()
+
+        self.assertFalse(await runner._speak_until_cancelled(Voice(), "hello", Input()))
+        self.assertTrue(stopped.is_set())
+
+    async def test_voice_mode_passes_transcript_to_existing_agent_and_speaks_final_output(self):
+        input_handler = _InputHandler()
+        input_handler.inputs = iter(("/voice", "", "/text", "/exit"))
+        settings = load_settings({"DEEPSEEK_API_KEY": "test-key", "AZ_HOME": "/tmp/az-tests"})
+        session = SimpleNamespace(
+            session_id="session-1", project_path=Path("/workspace"),
+            ignored_requested_project_path=False, all_messages=[],
+            runtime=SimpleNamespace(persist_pending_meta=MagicMock()),
+            deps=SimpleNamespace(settings=settings, shell_approvals=ShellApprovalManager("session-1")),
+            active_model=SimpleNamespace(model_name="deepseek-chat"), save_history=MagicMock(),
+        )
+
+        @asynccontextmanager
+        async def open_session(**_kwargs):
+            yield session
+
+        class Voice:
+            def __init__(self, key):
+                self.key = key
+                self.spoken = []
+
+            async def transcribe(self, audio):
+                self.audio = audio
+                return "识别的文字"
+
+            async def speak(self, text):
+                self.spoken.append(text)
+
+        service = Voice("test-key")
+        async def record(stop):
+            await stop()
+            return b"recording"
+
+        result = SimpleNamespace(output="最终回答")
+        async def consume(**_kwargs):
+            return SimpleNamespace(run_result=result, usage_limit_reached=None)
+
+        stream = MagicMock(return_value=object())
+        usage = MagicMock()
+        with (
+            patch.object(runner, "InputHandler", return_value=input_handler),
+            patch.object(runner, "open_agent_session", open_session),
+            patch.object(runner, "DeepSeekVoice", return_value=service),
+            patch.object(runner, "record_audio", record),
+            patch.object(runner, "stream_session_turn", stream),
+            patch.object(runner, "consume_stream_events", consume),
+            patch.object(runner, "SessionUsage", return_value=usage),
+            patch.object(runner, "create_formatter", return_value=MagicMock()),
+            patch.object(runner, "get_tool_status_labels", return_value={}),
+        ):
+            await runner.run_cli(settings, "session-1")
+        stream.assert_called_once_with(session, "识别的文字")
+        self.assertEqual(service.spoken, ["最终回答"])
+        self.assertEqual(service.audio, b"recording")
+
     async def test_ctrl_c_cancels_active_turn_and_returns_to_input(self):
         input_handler = _InputHandler()
         formatter = MagicMock()

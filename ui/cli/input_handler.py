@@ -38,6 +38,8 @@ class LazyFileHistory(FileHistory):
 
 
 PROMPT_HTML = HTML("<ansibrightcyan>&gt;</ansibrightcyan> ")
+VOICE_PROMPT_HTML = HTML("<ansibrightcyan>🎙 语音 &gt;</ansibrightcyan> ")
+VOICE_ENTER_IDLE_SECONDS = 1.0
 
 
 def _run_inline_shell_confirmation(action: str, text: str) -> bool:
@@ -216,6 +218,87 @@ class InputHandler:
         if self.prompt_session is not None:
             return await self.prompt_session.prompt_async(PROMPT_HTML)
         return await asyncio.to_thread(input, "> ")
+
+    async def read_voice_input(self) -> str:
+        """Coalesce repeated empty Enter presses before starting a recording."""
+        if self.prompt_session is None:
+            return await asyncio.to_thread(input, "🎙 语音 > ")
+
+        bindings = KeyBindings()
+        timer: asyncio.TimerHandle | None = None
+
+        @bindings.add("enter", eager=True)
+        def _enter(event) -> None:
+            nonlocal timer
+            if timer is not None:
+                timer.cancel()
+                timer = None
+            if event.current_buffer.text:
+                event.current_buffer.validate_and_handle()
+                return
+
+            # Most terminals do not report key-release events. Treat an idle
+            # interval after repeated Enter presses as an approximate release;
+            # the delay also covers the usual initial keyboard-repeat pause.
+            def submit_if_still_empty() -> None:
+                if event.app.is_running and not event.current_buffer.text:
+                    event.current_buffer.validate_and_handle()
+
+            timer = asyncio.get_running_loop().call_later(
+                VOICE_ENTER_IDLE_SECONDS, submit_if_still_empty
+            )
+
+        try:
+            return await self.prompt_session.prompt_async(VOICE_PROMPT_HTML, key_bindings=bindings)
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    async def wait_for_recording_stop(self) -> bool:
+        """Enter finishes recording; Escape or Ctrl-C cancels it immediately."""
+        if self.prompt_session is None:
+            value = await asyncio.to_thread(input, "录音中（回车结束，输入 /cancel 取消）： ")
+            return value.strip().lower() != "/cancel"
+
+        bindings = KeyBindings()
+
+        @bindings.add("enter")
+        def _finish(event) -> None:
+            event.app.exit(result=True)
+
+        @bindings.add("escape", eager=True)
+        @bindings.add("c-c")
+        def _cancel(event) -> None:
+            event.app.exit(result=False)
+
+        return await Application(
+            layout=Layout(Window(FormattedTextControl(HTML(
+                "<ansicyan>● 录音中</ansicyan>  "
+                "<ansibrightblack>回车结束 · Esc 取消</ansibrightblack>"
+            )))),
+            key_bindings=bindings,
+            full_screen=False,
+            erase_when_done=True,
+        ).run_async()
+
+    async def wait_for_voice_cancel(self) -> None:
+        """Wait for a key that cancels synthesis or playback."""
+        bindings = KeyBindings()
+
+        @bindings.add("escape", eager=True)
+        @bindings.add("c-c")
+        def _cancel(event) -> None:
+            event.app.exit()
+
+        await Application(
+            layout=Layout(Window(FormattedTextControl(HTML(
+                "<ansicyan>● 语音生成与播放中</ansicyan>  "
+                "<ansibrightblack>Esc 或 Ctrl-C 停止</ansibrightblack>"
+            )))),
+            key_bindings=bindings,
+            full_screen=False,
+            erase_when_done=True,
+        ).run_async()
 
     async def confirm_shell_command(
         self, command: str, working_directory: str, is_background: bool
